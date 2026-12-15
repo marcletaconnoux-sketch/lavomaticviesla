@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planning des machines</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0; padding: 0.5rem; max-width: 40rem; }
+  h2 { font-size: 1.1rem; margin: 1rem 0 0.25rem; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 0.4rem 0; border-top: 1px solid #8884; }
+  summary { cursor: pointer; text-decoration: underline; display: inline; }
+  form { margin-top: 0.4rem; }
+  input, button { font: inherit; padding: 0.3rem 0.5rem; }
+  #msg { min-height: 1.4rem; }
+</style>
+</head>
+<body>
+<p id="msg" role="status"></p>
+<div id="liste">Chargement…</div>
+
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<script>
+// Table "Reservations" : colonnes utilisées
+//   Date, Plage, Machine, Heure_debut, Statut, Foyer (référence),
+//   Foyer_nom ($Foyer.Nom), Programme_nom ($Programme.Nom)
+// Table "Annulations" : colonnes Reservation (réf.), Foyer (réf.), Code (texte)
+
+var TZ = 'Europe/Paris';
+var dernier = [];
+
+function jourISO(v) {
+  var d = (typeof v === 'number') ? new Date(v * 1000) : new Date(v);
+  return d.toISOString().slice(0, 10);
+}
+
+function aujourdhui() {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: TZ });
+}
+
+function titreJour(iso) {
+  var d = new Date(iso + 'T00:00:00Z');
+  return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+}
+
+function message(texte) {
+  document.getElementById('msg').textContent = texte;
+}
+
+function dessiner() {
+  var racine = document.getElementById('liste');
+  var jour0 = aujourdhui();
+  var lignes = dernier.filter(function (r) {
+    return r.Statut === 'OK' && r.Date && jourISO(r.Date) >= jour0;
+  });
+  lignes.sort(function (a, b) {
+    var ka = jourISO(a.Date) + String(a.Heure_debut).padStart(2, '0') + a.Machine;
+    var kb = jourISO(b.Date) + String(b.Heure_debut).padStart(2, '0') + b.Machine;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+
+  racine.textContent = '';
+  if (!lignes.length) {
+    racine.textContent = 'Aucune réservation à venir.';
+    return;
+  }
+
+  var ul = null, courant = '';
+  lignes.forEach(function (r) {
+    var j = jourISO(r.Date);
+    if (j !== courant) {
+      courant = j;
+      var h = document.createElement('h2');
+      h.textContent = titreJour(j);
+      racine.appendChild(h);
+      ul = document.createElement('ul');
+      racine.appendChild(ul);
+    }
+    var li = document.createElement('li');
+    li.appendChild(document.createTextNode(
+      r.Plage + ', machine ' + r.Machine + ', ' + r.Foyer_nom + ', ' + r.Programme_nom + ' '
+    ));
+    var det = document.createElement('details');
+    det.style.display = 'inline';
+    var sum = document.createElement('summary');
+    sum.textContent = 'Annuler';
+    det.appendChild(sum);
+    var f = document.createElement('form');
+    var champ = document.createElement('input');
+    champ.type = 'password';
+    champ.placeholder = 'Code du foyer';
+    champ.required = true;
+    champ.autocomplete = 'off';
+    champ.setAttribute('aria-label', 'Code du foyer');
+    var bouton = document.createElement('button');
+    bouton.textContent = 'Confirmer';
+    f.appendChild(champ);
+    f.appendChild(document.createTextNode(' '));
+    f.appendChild(bouton);
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      annuler(r, champ.value.trim(), bouton);
+    });
+    det.appendChild(f);
+    li.appendChild(det);
+    ul.appendChild(li);
+  });
+}
+
+function annuler(r, code, bouton) {
+  if (!code) return;
+  bouton.disabled = true;
+  message('Envoi…');
+  var foyer = (r.Foyer && r.Foyer.id) ? r.Foyer.id : r.Foyer;
+  grist.docApi.applyUserActions([
+    ['AddRecord', 'Annulations', null, { Reservation: r.id, Foyer: foyer, Code: code }]
+  ]).then(function () {
+    setTimeout(function () {
+      var encore = dernier.some(function (x) { return x.id === r.id && x.Statut === 'OK'; });
+      message(encore
+        ? 'Code incorrect : la réservation n’a pas été annulée.'
+        : 'Réservation annulée.');
+      bouton.disabled = false;
+    }, 1200);
+  }).catch(function (err) {
+    message('Erreur : ' + (err && err.message ? err.message : err));
+    bouton.disabled = false;
+  });
+}
+
+function enSaisie() {
+  var a = document.activeElement;
+  return !!(a && a.closest && a.closest('form'));
+}
+
+grist.ready({ requiredAccess: 'full' });
+grist.onRecords(function (records) {
+  dernier = records;
+  // ne pas effacer ce qui est en cours de saisie
+  if (enSaisie()) return;
+  dessiner();
+});
+document.addEventListener('focusout', function () {
+  setTimeout(function () {
+    if (!enSaisie()) dessiner();
+  }, 200);
+});
+</script>
+</body>
+</html>
