@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Machines à laver</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light dark; accent-color: #1a9f8a; }
   body { font: 16px/1.4 system-ui, sans-serif; margin: 0; padding: 0.5rem; max-width: 40rem; }
   h1 { font-size: 1.2rem; margin: 0.5rem 0; }
   h2 { font-size: 1.1rem; margin: 1.2rem 0 0.3rem; }
@@ -20,12 +20,12 @@
 </style>
 </head>
 <body>
-<h1>Machines à laver</h1>
+<h1>🧺 Machines à laver</h1>
 <p id="msg" role="status"></p>
 
-<h2>Réserver</h2>
-<p><label>Foyer <select id="foyer"></select></label></p>
-<p><label>Programme <select id="prog"></select></label></p>
+<h2>🫧 Réserver</h2>
+<p><label>🏠 Foyer <select id="foyer"></select></label></p>
+<p><label>🌀 Programme <select id="prog"></select></label></p>
 <p>
   Jour :
   <label><input type="radio" name="jour" value="auj" checked> Aujourd’hui</label>
@@ -36,7 +36,7 @@
 <div id="creneaux" class="creneaux"></div>
 <div id="confirmation"></div>
 
-<h2>Réservations à venir</h2>
+<h2>📅 Réservations à venir</h2>
 <p><label><input type="checkbox" id="miennes"> Seulement celles de mon foyer</label></p>
 <div id="liste">Chargement…</div>
 
@@ -57,6 +57,7 @@ var HMIN = 7, HMAX = 22, MARGE = 15;
 
 var etat = { foyers: {}, progs: {}, heures: {}, colCreneau: 'Cr_neau', tableRes: 'Reservations', pret: false, sel: null };
 var dernier = [];
+var PASTILLE = { 1: '🔵', 2: '🟢', 3: '🟠' };
 
 function $(id) { return document.getElementById(id); }
 function pad(n) { return String(n).padStart(2, '0'); }
@@ -136,9 +137,9 @@ function dessinerCreneaux() {
   [1, 2, 3].forEach(function (m) {
     var p = document.createElement('p');
     var t = document.createElement('strong');
-    t.textContent = 'Machine ' + m + ' : ';
+    t.textContent = PASTILLE[m] + ' Machine ' + m + ' : ';
     p.appendChild(t);
-    if (!l[m].length) p.appendChild(document.createTextNode('rien de libre'));
+    if (!l[m].length) p.appendChild(document.createTextNode('rien de libre, tout est pris'));
     l[m].forEach(function (h) {
       total++;
       var b = document.createElement('button');
@@ -219,7 +220,7 @@ function envoyer(bouton) {
     setTimeout(function () {
       var rec = dernier.filter(function (x) { return x.id === id; })[0];
       if (rec && rec.Statut === 'OK') {
-        msg('Réservé : machine ' + s.m + ', ' + titreJour(s.iso) + ', ' + plage(s.h, s.nb) + '.');
+        msg('C’est réservé, bon lavage ! Machine ' + s.m + ', ' + titreJour(s.iso) + ', ' + plage(s.h, s.nb) + '.');
       } else {
         msg('Créneau non retenu (déjà pris entre-temps ou hors horaires). Choisis-en un autre.');
       }
@@ -251,7 +252,7 @@ function dessinerListe() {
   });
 
   racine.textContent = '';
-  if (!lignes.length) { racine.textContent = 'Aucune réservation à venir.'; return; }
+  if (!lignes.length) { racine.textContent = 'Rien de prévu pour l’instant : les machines vous attendent.'; return; }
 
   var ul = null, courant = '';
   lignes.forEach(function (r) {
@@ -267,7 +268,7 @@ function dessinerListe() {
     var li = document.createElement('li');
     var prog = etat.progs[r.Programme];
     li.appendChild(document.createTextNode(
-      pad(r.Heure_debut) + 'h-' + pad(r.Heure_fin) + 'h, machine ' + r.Machine + ', ' +
+      pad(r.Heure_debut) + 'h-' + pad(r.Heure_fin) + 'h, ' + (PASTILLE[r.Machine] || '') + ' machine ' + r.Machine + ', ' +
       (etat.foyers[r.Foyer] || '?') + ', ' + (prog ? prog.nom : '') + ' '));
 
     var det = document.createElement('details');
@@ -306,7 +307,7 @@ function annuler(r, code, bouton) {
   ]).then(function () {
     setTimeout(function () {
       var encore = dernier.some(function (x) { return x.id === r.id && x.Statut === 'OK'; });
-      msg(encore ? 'Code incorrect : la réservation n’a pas été annulée.' : 'Réservation annulée.');
+      msg(encore ? 'Code incorrect : la réservation n’a pas été annulée.' : 'Annulé : la machine est de nouveau libre.');
       bouton.disabled = false;
       dessinerCreneaux();
     }, 1200);
