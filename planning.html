@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Machines à laver</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0; padding: 0.5rem; max-width: 40rem; }
+  h1 { font-size: 1.2rem; margin: 0.5rem 0; }
+  h2 { font-size: 1.1rem; margin: 1.2rem 0 0.3rem; }
+  p { margin: 0.4rem 0; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 0.4rem 0; border-top: 1px solid #8884; }
+  summary { cursor: pointer; text-decoration: underline; display: inline; }
+  input, select, button { font: inherit; padding: 0.3rem 0.5rem; }
+  .creneaux button { margin: 0 0.3rem 0.3rem 0; }
+  .creneaux button[aria-pressed="true"] { font-weight: bold; outline: 2px solid; }
+  #msg { min-height: 1.4rem; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Machines à laver</h1>
+<p id="msg" role="status"></p>
+
+<h2>Réserver</h2>
+<p><label>Foyer <select id="foyer"></select></label></p>
+<p><label>Programme <select id="prog"></select></label></p>
+<p>
+  Jour :
+  <label><input type="radio" name="jour" value="auj" checked> Aujourd’hui</label>
+  <label><input type="radio" name="jour" value="dem"> Demain</label>
+  <label><input type="radio" name="jour" value="autre"> Autre date</label>
+  <input type="date" id="dateAutre" hidden>
+</p>
+<div id="creneaux" class="creneaux"></div>
+<div id="confirmation"></div>
+
+<h2>Réservations à venir</h2>
+<p><label><input type="checkbox" id="miennes"> Seulement celles de mon foyer</label></p>
+<div id="liste">Chargement…</div>
+
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<script>
+/*
+  Tables attendues dans le document Grist :
+    Reservations : Foyer (réf.), Machine (choix 1/2/3), Quand (choix), Date_perso, Date,
+                   Créneau (réf.), Programme (réf.), Heure_debut, Heure_fin, Statut, Annulee
+    Foyers       : Nom, Code
+    Programmes   : Nom, Durée_min
+    Créneaux     : Libellé, Heure
+    Annulations  : Reservation (réf.), Foyer (réf.), Code (texte)
+  La table Reservations est celle à laquelle le widget est rattaché.
+*/
+var TZ = 'Europe/Paris';
+var HMIN = 7, HMAX = 22, MARGE = 15;
+
+var etat = { foyers: {}, progs: {}, heures: {}, colCreneau: 'Cr_neau', tableRes: 'Reservations', pret: false, sel: null };
+var dernier = [];
+
+function $(id) { return document.getElementById(id); }
+function pad(n) { return String(n).padStart(2, '0'); }
+function msg(t) { $('msg').textContent = t; }
+
+/* ---------- dates ---------- */
+function jourISO(v) {
+  var d = (typeof v === 'number') ? new Date(v * 1000) : new Date(v);
+  return d.toISOString().slice(0, 10);
+}
+function aujourdhui() { return new Date().toLocaleDateString('sv-SE', { timeZone: TZ }); }
+function heureActuelle() {
+  return parseInt(new Intl.DateTimeFormat('fr-FR', { hour: 'numeric', hourCycle: 'h23', timeZone: TZ }).format(new Date()), 10);
+}
+function plusUnJour(iso) {
+  var d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+function secondes(iso) { return Date.parse(iso + 'T00:00:00Z') / 1000; }
+function titreJour(iso) {
+  return new Date(iso + 'T00:00:00Z').toLocaleDateString('fr-FR',
+    { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+}
+function plage(h, nb) { return pad(h) + 'h-' + pad(h + nb) + 'h'; }
+
+/* ---------- choix du formulaire ---------- */
+function jourChoisi() {
+  var v = document.querySelector('input[name="jour"]:checked').value;
+  if (v === 'auj') return { iso: aujourdhui(), quand: 'Aujourd\'hui' };
+  if (v === 'dem') return { iso: plusUnJour(aujourdhui()), quand: 'Demain' };
+  return { iso: $('dateAutre').value, quand: 'Autre date' };
+}
+function nbCreneaux() {
+  var p = etat.progs[$('prog').value];
+  return p ? p.nb : 0;
+}
+
+/* ---------- créneaux libres ---------- */
+function libres(iso, nb) {
+  var res = { 1: [], 2: [], 3: [] };
+  var auj = aujourdhui(), hNow = heureActuelle();
+  [1, 2, 3].forEach(function (m) {
+    var occ = dernier.filter(function (r) {
+      return r.Statut === 'OK' && String(r.Machine) === String(m) && r.Date && jourISO(r.Date) === iso;
+    });
+    for (var h = HMIN; h + nb <= HMAX; h++) {
+      if (iso === auj && h <= hNow) continue;
+      var pris = occ.some(function (r) { return r.Heure_debut < h + nb && h < r.Heure_fin; });
+      if (!pris) res[m].push(h);
+    }
+  });
+  return res;
+}
+
+function dessinerCreneaux() {
+  var zone = $('creneaux'), conf = $('confirmation');
+  zone.textContent = '';
+  conf.textContent = '';
+  if (!etat.pret) return;
+
+  var nb = nbCreneaux(), jour = jourChoisi();
+  if (!$('foyer').value || !nb) {
+    zone.textContent = 'Choisis ton foyer et un programme pour voir les créneaux libres.';
+    return;
+  }
+  if (!jour.iso) {
+    zone.textContent = 'Choisis une date.';
+    return;
+  }
+  if (jour.iso < aujourdhui()) {
+    zone.textContent = 'Cette date est passée.';
+    return;
+  }
+
+  var l = libres(jour.iso, nb), total = 0;
+  [1, 2, 3].forEach(function (m) {
+    var p = document.createElement('p');
+    var t = document.createElement('strong');
+    t.textContent = 'Machine ' + m + ' : ';
+    p.appendChild(t);
+    if (!l[m].length) p.appendChild(document.createTextNode('rien de libre'));
+    l[m].forEach(function (h) {
+      total++;
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = plage(h, nb);
+      var choisi = etat.sel && etat.sel.m === m && etat.sel.h === h && etat.sel.iso === jour.iso && etat.sel.nb === nb;
+      b.setAttribute('aria-pressed', choisi ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        etat.sel = { m: m, h: h, iso: jour.iso, nb: nb };
+        dessinerCreneaux();
+      });
+      p.appendChild(b);
+    });
+    zone.appendChild(p);
+  });
+
+  if (etat.sel && etat.sel.iso === jour.iso && etat.sel.nb === nb) {
+    var s = etat.sel;
+    var ok = l[s.m] && l[s.m].indexOf(s.h) !== -1;
+    if (ok) {
+      var q = document.createElement('p');
+      q.textContent = 'Réserver la machine ' + s.m + ', le ' + titreJour(s.iso) + ', ' + plage(s.h, s.nb) +
+        ', foyer ' + etat.foyers[$('foyer').value] + ' ? ';
+      var c = document.createElement('button');
+      c.type = 'button';
+      c.textContent = 'Confirmer';
+      c.addEventListener('click', function () { reserver(c); });
+      q.appendChild(c);
+      conf.appendChild(q);
+    } else {
+      etat.sel = null;
+    }
+  }
+}
+
+function reserver(bouton) {
+  var s = etat.sel, jour = jourChoisi();
+  var creneauId = s ? etat.heures[s.h] : null;
+  if (!s || !creneauId) { msg('Créneau introuvable dans la table des créneaux.'); return; }
+  bouton.disabled = true;
+  msg('Envoi…');
+  var champs = {
+    Foyer: parseInt($('foyer').value, 10),
+    Machine: String(s.m),
+    Quand: jour.quand,
+    Date: secondes(s.iso),
+    Programme: parseInt($('prog').value, 10)
+  };
+  champs[etat.colCreneau] = creneauId;
+  if (jour.quand === 'Autre date') champs.Date_perso = secondes(s.iso);
+
+  grist.docApi.applyUserActions([['AddRecord', etat.tableRes, null, champs]]).then(function (r) {
+    var id = r && r.retValues && r.retValues[0];
+    setTimeout(function () {
+      var rec = dernier.filter(function (x) { return x.id === id; })[0];
+      if (rec && rec.Statut === 'OK') {
+        msg('Réservé : machine ' + s.m + ', ' + titreJour(s.iso) + ', ' + plage(s.h, s.nb) + '.');
+      } else {
+        msg('Créneau non retenu (déjà pris entre-temps ou hors horaires). Choisis-en un autre.');
+      }
+      etat.sel = null;
+      dessinerCreneaux();
+    }, 1200);
+  }).catch(function (e) {
+    msg('Erreur : ' + (e && e.message ? e.message : e));
+    bouton.disabled = false;
+  });
+}
+
+/* ---------- liste des réservations ---------- */
+function dessinerListe() {
+  var racine = $('liste');
+  if (!etat.pret) return;
+  var jour0 = aujourdhui();
+  var foyerId = parseInt($('foyer').value, 10);
+  var miennes = $('miennes').checked && foyerId;
+
+  var lignes = dernier.filter(function (r) {
+    if (r.Statut !== 'OK' || !r.Date || jourISO(r.Date) < jour0) return false;
+    return !miennes || r.Foyer === foyerId;
+  });
+  lignes.sort(function (a, b) {
+    var ka = jourISO(a.Date) + pad(a.Heure_debut) + a.Machine;
+    var kb = jourISO(b.Date) + pad(b.Heure_debut) + b.Machine;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+
+  racine.textContent = '';
+  if (!lignes.length) { racine.textContent = 'Aucune réservation à venir.'; return; }
+
+  var ul = null, courant = '';
+  lignes.forEach(function (r) {
+    var j = jourISO(r.Date);
+    if (j !== courant) {
+      courant = j;
+      var h = document.createElement('h2');
+      h.textContent = titreJour(j);
+      racine.appendChild(h);
+      ul = document.createElement('ul');
+      racine.appendChild(ul);
+    }
+    var li = document.createElement('li');
+    var prog = etat.progs[r.Programme];
+    li.appendChild(document.createTextNode(
+      pad(r.Heure_debut) + 'h-' + pad(r.Heure_fin) + 'h, machine ' + r.Machine + ', ' +
+      (etat.foyers[r.Foyer] || '?') + ', ' + (prog ? prog.nom : '') + ' '));
+
+    var det = document.createElement('details');
+    det.style.display = 'inline';
+    var sum = document.createElement('summary');
+    sum.textContent = 'Annuler';
+    det.appendChild(sum);
+    var f = document.createElement('form');
+    var champ = document.createElement('input');
+    champ.type = 'password';
+    champ.placeholder = 'Code du foyer';
+    champ.required = true;
+    champ.autocomplete = 'off';
+    champ.setAttribute('aria-label', 'Code du foyer');
+    var bouton = document.createElement('button');
+    bouton.textContent = 'Confirmer';
+    f.appendChild(champ);
+    f.appendChild(document.createTextNode(' '));
+    f.appendChild(bouton);
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      annuler(r, champ.value.trim(), bouton);
+    });
+    det.appendChild(f);
+    li.appendChild(det);
+    ul.appendChild(li);
+  });
+}
+
+function annuler(r, code, bouton) {
+  if (!code) return;
+  bouton.disabled = true;
+  msg('Envoi…');
+  grist.docApi.applyUserActions([
+    ['AddRecord', 'Annulations', null, { Reservation: r.id, Foyer: r.Foyer, Code: code }]
+  ]).then(function () {
+    setTimeout(function () {
+      var encore = dernier.some(function (x) { return x.id === r.id && x.Statut === 'OK'; });
+      msg(encore ? 'Code incorrect : la réservation n’a pas été annulée.' : 'Réservation annulée.');
+      bouton.disabled = false;
+      dessinerCreneaux();
+    }, 1200);
+  }).catch(function (e) {
+    msg('Erreur : ' + (e && e.message ? e.message : e));
+    bouton.disabled = false;
+  });
+}
+
+/* ---------- chargement des tables de référence ---------- */
+function lignesDe(t) {
+  var cols = Object.keys(t).filter(function (k) { return k !== 'id'; });
+  return t.id.map(function (id, i) {
+    var o = { id: id };
+    cols.forEach(function (c) { o[c] = t[c][i]; });
+    return o;
+  });
+}
+function cle(obj, re) {
+  return Object.keys(obj).filter(function (k) { return re.test(k); })[0];
+}
+
+function charger() {
+  return grist.selectedTable.getTableId().catch(function () { return 'Reservations'; })
+    .then(function (id) {
+      etat.tableRes = id;
+      return grist.docApi.listTables();
+    }).then(function (noms) {
+      var tc = noms.filter(function (n) { return /^cr.?neaux$/i.test(n); })[0];
+      if (!tc) throw new Error('table des créneaux introuvable');
+      return Promise.all([
+        grist.docApi.fetchTable('Foyers'),
+        grist.docApi.fetchTable('Programmes'),
+        grist.docApi.fetchTable(tc),
+        grist.docApi.fetchTable(etat.tableRes)
+      ]);
+    }).then(function (t) {
+      var foyers = lignesDe(t[0]), progs = lignesDe(t[1]), cren = lignesDe(t[2]);
+
+      var sf = $('foyer'), sp = $('prog');
+      sf.textContent = ''; sp.textContent = '';
+      sf.appendChild(new Option('choisir', ''));
+      sp.appendChild(new Option('choisir', ''));
+
+      foyers.forEach(function (f) {
+        etat.foyers[f.id] = f.Nom;
+        sf.appendChild(new Option(f.Nom, f.id));
+      });
+
+      var kd = progs.length ? cle(progs[0], /^dur/i) : null;
+      progs.forEach(function (p) {
+        var nb = Math.ceil((Number(p[kd]) + MARGE) / 60);
+        etat.progs[p.id] = { nom: p.Nom, nb: nb };
+        sp.appendChild(new Option(p.Nom + ' (' + nb + ' h)', p.id));
+      });
+
+      cren.forEach(function (c) { etat.heures[c.Heure] = c.id; });
+
+      var kc = cle(t[3], /^cr.?neau$/i);
+      if (kc) etat.colCreneau = kc;
+      etat.pret = true;
+    });
+}
+
+function toutDessiner() {
+  dessinerCreneaux();
+  if (!enSaisie()) dessinerListe();
+}
+function enSaisie() {
+  var a = document.activeElement;
+  return !!(a && a.closest && a.closest('#liste form'));
+}
+
+/* ---------- démarrage ---------- */
+grist.ready({ requiredAccess: 'full' });
+
+['foyer', 'prog', 'dateAutre', 'miennes'].forEach(function (id) {
+  $(id).addEventListener('change', function () { etat.sel = null; toutDessiner(); });
+});
+Array.prototype.forEach.call(document.getElementsByName('jour'), function (r) {
+  r.addEventListener('change', function () {
+    $('dateAutre').hidden = document.querySelector('input[name="jour"]:checked').value !== 'autre';
+    etat.sel = null;
+    toutDessiner();
+  });
+});
+document.addEventListener('focusout', function () {
+  setTimeout(function () { if (!enSaisie()) dessinerListe(); }, 200);
+});
+
+var chargement = charger().catch(function (e) {
+  msg('Chargement impossible : ' + (e && e.message ? e.message : e));
+  $('liste').textContent = '';
+});
+
+grist.onRecords(function (records) {
+  dernier = records;
+  chargement.then(function () { if (etat.pret) toutDessiner(); });
+});
+</script>
+</body>
+</html>
