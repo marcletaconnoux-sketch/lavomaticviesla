@@ -403,10 +403,17 @@ var chargement = charger().catch(function (e) {
   $('liste').textContent = '';
 });
 
+// Grist prévient le widget à chaque changement ; on recharge alors la table complète
+// (par défaut onRecords ne transmet que les colonnes affichées dans le widget).
 grist.onRecords(function (records) {
   dernier = records;
-  chargement.then(function () { if (etat.pret) toutDessiner(); });
-});
+  chargement.then(function () {
+    if (!etat.pret) return;
+    return rafraichir().catch(function () {});
+  }).then(function () {
+    if (etat.pret) toutDessiner();
+  });
+}, { includeColumns: 'all' });
 </script>
 </body>
 </html>
