@@ -311,8 +311,8 @@ function charger() {
       etat.tableRes = id;
       return grist.docApi.listTables();
     }).then(function (noms) {
-      var tc = noms.filter(function (n) { return /^cr.?neaux$/i.test(n); })[0];
-      if (!tc) throw new Error('table des créneaux introuvable');
+      var tc = noms.filter(function (n) { return /^cr.{0,3}neau/i.test(n); })[0];
+      if (!tc) throw new Error('table des créneaux introuvable (tables vues : ' + noms.join(', ') + ')');
       return Promise.all([
         grist.docApi.fetchTable('Foyers'),
         grist.docApi.fetchTable('Programmes'),
