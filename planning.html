@@ -20,7 +20,7 @@
 </style>
 </head>
 <body>
-<h1>🧮 Machines à laver 🧮 </h1>
+<h1>🧮 Machines à laver 🧮</h1>
 <p id="msg" role="status"></p>
 
 <h2>🫧 Réserver</h2>
@@ -217,7 +217,7 @@ function envoyer(bouton) {
 
   grist.docApi.applyUserActions([['AddRecord', etat.tableRes, null, champs]]).then(function (r) {
     var id = r && r.retValues && r.retValues[0];
-    setTimeout(function () {
+    setTimeout(function () { rafraichir().then(function () {
       var rec = dernier.filter(function (x) { return x.id === id; })[0];
       if (rec && rec.Statut === 'OK') {
         msg('C’est réservé, bon lavage ! Machine ' + s.m + ', ' + titreJour(s.iso) + ', ' + plage(s.h, s.nb) + '.');
@@ -226,7 +226,8 @@ function envoyer(bouton) {
       }
       etat.sel = null;
       dessinerCreneaux();
-    }, 1200);
+      dessinerListe();
+    }); }, 800);
   }).catch(function (e) {
     msg('Erreur : ' + (e && e.message ? e.message : e));
     bouton.disabled = false;
@@ -278,7 +279,7 @@ function dessinerListe() {
     det.appendChild(sum);
     var f = document.createElement('form');
     var champ = document.createElement('input');
-    champ.type = 'password';
+    champ.type = 'text';
     champ.placeholder = 'Code du foyer';
     champ.required = true;
     champ.autocomplete = 'off';
@@ -306,11 +307,14 @@ function annuler(r, code, bouton) {
     ['AddRecord', 'Annulations', null, { Reservation: r.id, Foyer: r.Foyer, Code: code }]
   ]).then(function () {
     setTimeout(function () {
-      var encore = dernier.some(function (x) { return x.id === r.id && x.Statut === 'OK'; });
-      msg(encore ? 'Code incorrect : la réservation n’a pas été annulée.' : 'Annulé : la machine est de nouveau libre.');
-      bouton.disabled = false;
-      dessinerCreneaux();
-    }, 1200);
+      rafraichir().then(function () {
+        var encore = dernier.some(function (x) { return x.id === r.id && x.Statut === 'OK'; });
+        msg(encore ? 'Code incorrect : la réservation n’a pas été annulée.' : 'Annulé : la machine est de nouveau libre.');
+        bouton.disabled = false;
+        dessinerCreneaux();
+        dessinerListe();
+      });
+    }, 800);
   }).catch(function (e) {
     msg('Erreur : ' + (e && e.message ? e.message : e));
     bouton.disabled = false;
