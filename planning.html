@@ -174,7 +174,31 @@ function dessinerCreneaux() {
   }
 }
 
+function rafraichir() {
+  return grist.docApi.fetchTable(etat.tableRes).then(function (t) { dernier = lignesDe(t); });
+}
+
 function reserver(bouton) {
+  bouton.disabled = true;
+  msg('Vérification…');
+  rafraichir().then(function () {
+    var s = etat.sel;
+    var l = s ? libres(s.iso, s.nb) : null;
+    if (!s || !l[s.m] || l[s.m].indexOf(s.h) === -1) {
+      msg('Ce créneau vient d’être pris. Choisis-en un autre.');
+      etat.sel = null;
+      dessinerCreneaux();
+      dessinerListe();
+      return;
+    }
+    envoyer(bouton);
+  }).catch(function (e) {
+    msg('Erreur : ' + (e && e.message ? e.message : e));
+    bouton.disabled = false;
+  });
+}
+
+function envoyer(bouton) {
   var s = etat.sel, jour = jourChoisi();
   var creneauId = s ? etat.heures[s.h] : null;
   if (!s || !creneauId) { msg('Créneau introuvable dans la table des créneaux.'); return; }
@@ -311,7 +335,7 @@ function charger() {
       etat.tableRes = id;
       return grist.docApi.listTables();
     }).then(function (noms) {
-      var tc = noms.filter(function (n) { return /^cr.{0,3}neau/i.test(n); })[0];
+      var tc = noms.filter(function (n) { return /^cr.*aux$/i.test(n); })[0];
       if (!tc) throw new Error('table des créneaux introuvable (tables vues : ' + noms.join(', ') + ')');
       return Promise.all([
         grist.docApi.fetchTable('Foyers'),
@@ -333,15 +357,16 @@ function charger() {
       });
 
       var kd = progs.length ? cle(progs[0], /^dur/i) : null;
+      var kn = progs.length ? cle(progs[0], /^(nb|cr.*aux$)/i) : null;
       progs.forEach(function (p) {
-        var nb = Math.ceil((Number(p[kd]) + MARGE) / 60);
+        var nb = (kn && Number(p[kn]) > 0) ? Number(p[kn]) : Math.ceil((Number(p[kd]) + MARGE) / 60);
         etat.progs[p.id] = { nom: p.Nom, nb: nb };
         sp.appendChild(new Option(p.Nom + ' (' + nb + ' h)', p.id));
       });
 
       cren.forEach(function (c) { etat.heures[c.Heure] = c.id; });
 
-      var kc = cle(t[3], /^cr.?neau$/i);
+      var kc = cle(t[3], /^cr.*au$/i);
       if (kc) etat.colCreneau = kc;
       etat.pret = true;
     });
